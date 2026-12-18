@@ -1,0 +1,308 @@
+--==================================================
+-- TIR — STANDALONE INFINITE STAMINA
+--==================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+-- owners (lowercase usernames)
+local OWNERS = {
+	["kyutaro_m1yamura"] = true, -- covers kyutaro_M1YAMURA (lowercase lookup)
+	["pandaksicess7162"] = true,
+}
+
+-- Allow the local player who runs the script as local owner, or anyone in OWNERS
+local function isLocalOwner(player)
+	if not player then
+		return false
+	end
+	if player == LocalPlayer then
+		return true
+	end
+	return OWNERS[player.Name:lower()] == true
+end
+
+if LocalPlayer and not isLocalOwner(LocalPlayer) then
+	return
+end
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local ENABLED_ON_START = true
+local FALLBACK_MAX = 100 -- used if no MaxStamina / MaxEnergy value is found
+local INTRO_DURATION = 1.6 -- how long the TIR logo stays visible on load
+
+-- Names to match (case-insensitive)
+local STAMINA_NAMES = {
+	"stamina",
+	"stam",
+	"energy",
+	"endurance",
+}
+
+local MAX_NAMES = {
+	stamina = "maxstamina",
+	stam = "maxstam",
+	energy = "maxenergy",
+	endurance = "maxendurance",
+}
+
+-- Folders to scan inside LocalPlayer and Character
+local SCAN_FOLDERS = { "Stats", "Values", "Data", "Status", "Leaderstats", "leaderstats" }
+
+local infStamEnabled = ENABLED_ON_START
+
+--==================================================
+-- TIR INTRO LOGO SPLASH
+--==================================================
+
+local function showTIRLogo()
+	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+	local old = playerGui:FindFirstChild("TIRLogoSplash")
+	if old then
+		old:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TIRLogoSplash"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 100
+	gui.Parent = playerGui
+
+	local card = Instance.new("Frame")
+	card.Name = "LogoCard"
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.new(0.5, 0, 0.5, 0)
+	card.Size = UDim2.new(0, 220, 0, 110)
+	card.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+	card.BackgroundTransparency = 1
+	card.BorderSizePixel = 0
+	card.Parent = gui
+
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(195, 28, 45)
+	stroke.Thickness = 2
+	stroke.Transparency = 1
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = card
+
+	local logoText = Instance.new("TextLabel")
+	logoText.Size = UDim2.new(1, 0, 0, 62)
+	logoText.Position = UDim2.new(0, 0, 0, 14)
+	logoText.BackgroundTransparency = 1
+	logoText.Text = "TIR"
+	logoText.TextColor3 = Color3.fromRGB(235, 185, 55)
+	logoText.TextTransparency = 1
+	logoText.Font = Enum.Font.GothamBlack
+	logoText.TextSize = 52
+	logoText.Parent = card
+
+	local subText = Instance.new("TextLabel")
+	subText.Size = UDim2.new(1, 0, 0, 20)
+	subText.Position = UDim2.new(0, 0, 0, 74)
+	subText.BackgroundTransparency = 1
+	subText.Text = "INFINITE STAMINA"
+	subText.TextColor3 = Color3.fromRGB(240, 240, 246)
+	subText.TextTransparency = 1
+	subText.Font = Enum.Font.GothamBold
+	subText.TextSize = 12
+	subText.Parent = card
+
+	-- Fade in
+	local fadeInInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(card, fadeInInfo, { BackgroundTransparency = 0.08 }):Play()
+	TweenService:Create(stroke, fadeInInfo, { Transparency = 0 }):Play()
+	TweenService:Create(logoText, fadeInInfo, { TextTransparency = 0 }):Play()
+	TweenService:Create(subText, fadeInInfo, { TextTransparency = 0 }):Play()
+
+	-- Hold briefly, then fade out and destroy
+	task.delay(INTRO_DURATION, function()
+		if not gui or not gui.Parent then
+			return
+		end
+
+		local fadeOutInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		local fadeCard = TweenService:Create(card, fadeOutInfo, { BackgroundTransparency = 1 })
+		TweenService:Create(stroke, fadeOutInfo, { Transparency = 1 }):Play()
+		TweenService:Create(logoText, fadeOutInfo, { TextTransparency = 1 }):Play()
+		TweenService:Create(subText, fadeOutInfo, { TextTransparency = 1 }):Play()
+		fadeCard:Play()
+
+		fadeCard.Completed:Once(function()
+			if gui and gui.Parent then
+				gui:Destroy()
+			end
+		end)
+	end)
+end
+
+--==================================================
+-- HELPERS
+--==================================================
+
+local function isStaminaName(name)
+	local lower = name:lower()
+	for _, target in ipairs(STAMINA_NAMES) do
+		if lower == target then
+			return lower
+		end
+	end
+	return nil
+end
+
+local function refillAttributes(inst)
+	if not inst then
+		return
+	end
+
+	local attrs = inst:GetAttributes()
+	for attrName, value in pairs(attrs) do
+		if type(value) == "number" then
+			local matchedKey = isStaminaName(attrName)
+			if matchedKey then
+				local maxAttrName = MAX_NAMES[matchedKey]
+				local targetVal = FALLBACK_MAX
+
+				for k, v in pairs(attrs) do
+					if k:lower() == maxAttrName and type(v) == "number" and v > 0 then
+						targetVal = v
+						break
+					end
+				end
+
+				if value < targetVal then
+					inst:SetAttribute(attrName, targetVal)
+				end
+			end
+		end
+	end
+end
+
+local function refillValueObjects(container)
+	if not container then
+		return
+	end
+
+	for _, child in ipairs(container:GetChildren()) do
+		if child:IsA("NumberValue") or child:IsA("IntValue") then
+			local matchedKey = isStaminaName(child.Name)
+			if matchedKey then
+				local maxName = MAX_NAMES[matchedKey]
+				local targetVal = FALLBACK_MAX
+
+				for _, sibling in ipairs(container:GetChildren()) do
+					if
+						(sibling:IsA("NumberValue") or sibling:IsA("IntValue"))
+						and sibling.Name:lower() == maxName
+						and sibling.Value > 0
+					then
+						targetVal = sibling.Value
+						break
+					end
+				end
+
+				if child.Value < targetVal then
+					child.Value = targetVal
+				end
+			end
+		end
+	end
+end
+
+local function scanAndRefill()
+	if not infStamEnabled or not LocalPlayer then
+		return
+	end
+
+	local char = LocalPlayer.Character
+
+	-- 1. Attributes on LocalPlayer & Character
+	refillAttributes(LocalPlayer)
+	refillAttributes(char)
+
+	-- 2. Value objects directly on LocalPlayer & Character
+	refillValueObjects(LocalPlayer)
+	refillValueObjects(char)
+
+	-- 3. Common stat/value subfolders
+	for _, folderName in ipairs(SCAN_FOLDERS) do
+		local pFolder = LocalPlayer:FindFirstChild(folderName)
+		if pFolder then
+			refillAttributes(pFolder)
+			refillValueObjects(pFolder)
+		end
+
+		if char then
+			local cFolder = char:FindFirstChild(folderName)
+			if cFolder then
+				refillAttributes(cFolder)
+				refillValueObjects(cFolder)
+			end
+		end
+	end
+end
+
+--==================================================
+-- MINIMAL TOGGLE UI
+--==================================================
+
+local function buildToggleGui()
+	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+	local old = playerGui:FindFirstChild("TIRInfStamGui")
+	if old then
+		old:Destroy()
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "TIRInfStamGui"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 40
+	gui.Parent = playerGui
+
+	local btn = Instance.new("TextButton")
+	btn.Name = "InfStamToggle"
+	btn.AnchorPoint = Vector2.new(0, 1)
+	btn.Position = UDim2.new(0, 12, 1, -12)
+	btn.Size = UDim2.new(0, 160, 0, 32)
+	btn.BackgroundColor3 = infStamEnabled and Color3.fromRGB(175, 24, 38) or Color3.fromRGB(22, 22, 27)
+	btn.BorderSizePixel = 0
+	btn.Font = Enum.Font.GothamBlack
+	btn.TextSize = 12
+	btn.TextColor3 = infStamEnabled and Color3.fromRGB(235, 185, 55) or Color3.fromRGB(240, 240, 246)
+	btn.Text = "TIR INF STAM // " .. (infStamEnabled and "ON" or "OFF")
+	btn.Parent = gui
+
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(195, 28, 45)
+	stroke.Thickness = 1.2
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		infStamEnabled = not infStamEnabled
+		btn.Text = "TIR INF STAM // " .. (infStamEnabled and "ON" or "OFF")
+		btn.BackgroundColor3 = infStamEnabled and Color3.fromRGB(175, 24, 38) or Color3.fromRGB(22, 22, 27)
+		btn.TextColor3 = infStamEnabled and Color3.fromRGB(235, 185, 55) or Color3.fromRGB(240, 240, 246)
+	end)
+end
+
+--==================================================
+-- START
+--==================================================
+
+showTIRLogo()
+buildToggleGui()
+
+RunService.Heartbeat:Connect(function()
+	scanAndRefill()
+end)
+
+print("TIR INF STAM LOADED FOR LOCAL OWNER: " .. LocalPlayer.Name)
